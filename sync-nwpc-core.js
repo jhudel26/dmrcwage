@@ -198,15 +198,19 @@ function parseWageTables($, defaultEffDate) {
       }
 
       const rowWithoutNonAgri = rowStr.replace(/Non-Agricultur(?:e|al)/gi, '');
+      const isSmallEstablishmentsOnly = /less than 10|10 workers or less|not more than 10/i.test(rowStr);
+      const isAreaAllSectors =
+        /Area\/Sector/i.test(flat) && !/Non-Agricultur/i.test(flat) && /Cities\s*\(/i.test(rowStr);
       const isSingleRateAllSectors =
-        /All Sectors|Cordillera Administrative Region|Bicol Region|\bMIMAROPA\b/i.test(flat) &&
-        !/Agricultur/i.test(flat);
+        isAreaAllSectors ||
+        (/All Sectors|Cordillera Administrative Region|Bicol Region|\bMIMAROPA\b/i.test(flat) &&
+        !/Agricultur/i.test(flat));
       const isAgri =
         isSingleRateAllSectors ||
         /Agricultur/i.test(rowWithoutNonAgri);
       const isNonAgri =
         isSingleRateAllSectors ||
-        /Non-Agricultur|Commercial|Industrial|Employing more than ten/i.test(rowStr);
+        (!isSmallEstablishmentsOnly && /Non-Agricultur|Commercial|Industrial|Employing more than ten/i.test(rowStr));
 
       if (isAuroraTable) {
         subMatches['region3-aurora'] = subMatches['region3-aurora'] || {};
@@ -233,8 +237,8 @@ function parseWageTables($, defaultEffDate) {
 const FALLBACKS = {
   'ncr':                   { nonAgri: 780, agri: 743, date: '2026-09-26', wo: 'NCR-28' },
   'car':                   { nonAgri: 505, agri: 505, date: '2025-12-30', wo: 'CAR-24' },
-  'region1':               { nonAgri: 505, agri: 480, date: '2025-11-19', wo: 'RB 1-24' },
-  'region2':               { nonAgri: 500, agri: 500, date: '2025-11-05', wo: 'RTWPB 2-24' },
+  'region1':               { nonAgri: 545, agri: 515, date: '2026-12-14', wo: 'I (ILOCOS REGION)-25' },
+  'region2':               { nonAgri: 540, agri: 540, date: '2026-12-16', wo: 'RTWPB II (CAGAYAN VALLEY)-25' },
   'region3':               { nonAgri: 600, agri: 570, date: '2025-10-30', wo: 'RBIII-26' },
   'region3-aurora':        { nonAgri: 560, agri: 545, date: '2025-10-30', wo: 'RBIII-26' },
   'region4a':              { nonAgri: 645, agri: 550, date: '2026-10-26', wo: 'IVA-23' },
@@ -265,18 +269,18 @@ async function upsertSectorRate(pool, scheduleId, sector, defaultCoverage, parse
     `INSERT INTO wage_rates (schedule_id, sector, uses_tranches, single_amount, single_coverage)
      VALUES (?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
-       uses_tranches = IF(VALUES(uses_tranches), TRUE, uses_tranches),
+       uses_tranches = IF(? IS NOT NULL, VALUES(uses_tranches), uses_tranches),
        single_amount = VALUES(single_amount)`,
-    [scheduleId, sector, hasTranches, amount, defaultCoverage]
+    [scheduleId, sector, hasTranches, amount, defaultCoverage, parsedRate ? 1 : null]
   );
 
-  if (hasTranches) {
-    const [rateRows] = await pool.query(
-      'SELECT id FROM wage_rates WHERE schedule_id = ? AND sector = ?',
-      [scheduleId, sector]
-    );
-    if (rateRows.length > 0) {
-      const rateId = rateRows[0].id;
+  const [rateRows] = await pool.query(
+    'SELECT id FROM wage_rates WHERE schedule_id = ? AND sector = ?',
+    [scheduleId, sector]
+  );
+  if (rateRows.length > 0) {
+    const rateId = rateRows[0].id;
+    if (hasTranches) {
       await pool.query('DELETE FROM wage_tranches WHERE rate_id = ?', [rateId]);
       for (const tr of parsedRate.tranches) {
         await pool.query(
@@ -285,6 +289,8 @@ async function upsertSectorRate(pool, scheduleId, sector, defaultCoverage, parse
           [rateId, tr.order, tr.amount, tr.effectiveDate, defaultCoverage]
         );
       }
+    } else if (parsedRate) {
+      await pool.query('DELETE FROM wage_tranches WHERE rate_id = ?', [rateId]);
     }
   }
 }

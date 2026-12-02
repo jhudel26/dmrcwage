@@ -167,12 +167,47 @@ module.exports = async (req, res) => {
       }
     }
 
+    const todayIso = new Date().toISOString().split('T')[0];
     const regionList = Array.from(regionMap.values()).map(r => {
       if (r.wageSchedules.length > 0) {
-        r.rates = r.wageSchedules[0].rates;
-        r.wageOrder = r.wageSchedules[0].wageOrder;
-        r.dateEffective = r.wageSchedules[0].dateEffective;
-        r.pdfUrl = r.wageSchedules[0].pdfUrl;
+        const active =
+          r.wageSchedules.find(s => (!s.dateEffective || s.dateEffective <= todayIso) && s.rates.length > 0) ||
+          r.wageSchedules.find(s => s.rates.length > 0) ||
+          r.wageSchedules[0];
+
+        const futureSchedules = r.wageSchedules
+          .filter(s => s.dateEffective && s.dateEffective > todayIso && s.rates.length > 0 && s.id !== active.id)
+          .sort((a, b) => a.dateEffective.localeCompare(b.dateEffective));
+
+        r.rates = active.rates.map(rt => {
+          if (!futureSchedules.length) return rt;
+          const upcoming = [];
+          for (const fs of futureSchedules) {
+            const match = fs.rates.find(fr => fr.type === rt.type);
+            if (!match) continue;
+            if (match.tranches && match.tranches.length > 0) {
+              for (const t of match.tranches) upcoming.push({ ...t, status: 'upcoming' });
+            } else if (match.amount) {
+              upcoming.push({
+                order: upcoming.length + 1,
+                amount: match.amount,
+                effectiveDate: fs.dateEffective,
+                coverage: match.coverage || '',
+                status: 'upcoming'
+              });
+            }
+          }
+          if (!upcoming.length) return rt;
+          const baseTranches = rt.tranches && rt.tranches.length > 0
+            ? rt.tranches
+            : (rt.amount ? [{ order: 1, amount: rt.amount, effectiveDate: active.dateEffective, coverage: rt.coverage || '', status: 'current' }] : []);
+          const merged = [...baseTranches, ...upcoming.map((u, idx) => ({ ...u, order: baseTranches.length + idx + 1 }))];
+          return { ...rt, tranches: merged };
+        });
+
+        r.wageOrder = active.wageOrder;
+        r.dateEffective = active.dateEffective;
+        r.pdfUrl = active.pdfUrl;
       }
       return r;
     });
