@@ -59,6 +59,18 @@ function getEffectiveRate(rate?: SectorRate): { current: number | null; nextTran
   return { current: rate.amount, nextTranche: null };
 }
 
+// Regions whose NWPC Wage Order applies a single unified rate across all sectors (no separate Non-Agri / Agri split)
+const UNIFIED_SECTOR_REGIONS = new Set([
+  'car', 'region2', 'region4b', 'region5', 'region7-A', 'region7-B', 'region10', 'region13'
+]);
+
+function isUnifiedSectorRegion(region: Region): boolean {
+  if (!UNIFIED_SECTOR_REGIONS.has(region.id)) return false;
+  const na = getSectorRate(region, 'Non-Agriculture');
+  const ag = getSectorRate(region, 'Agriculture');
+  return na.current !== null && na.current === ag.current;
+}
+
 function getSectorRate(region: Region, type: 'Non-Agriculture' | 'Agriculture') {
   return getEffectiveRate(region.rates.find(r => r.type === type));
 }
@@ -508,12 +520,13 @@ export default function App() {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4 max-h-[65vh] overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {selectedRegion.rates.map((rate, i) => {
+              <div className={`grid grid-cols-1 ${isUnifiedSectorRegion(selectedRegion) ? '' : 'sm:grid-cols-2'} gap-3`}>
+                {(isUnifiedSectorRegion(selectedRegion) ? selectedRegion.rates.slice(0, 1) : selectedRegion.rates).map((rate, i) => {
                   const { current, nextTranche } = getEffectiveRate(rate);
+                  const displayType = isUnifiedSectorRegion(selectedRegion) ? 'All Sectors / Industry' : rate.type;
                   return (
                     <div key={i} className="p-4 bg-gray-50 rounded-xl border border-gray-100">
-                      <div className="text-xs font-medium text-gray-500 mb-1.5">{rate.type}</div>
+                      <div className="text-xs font-medium text-gray-500 mb-1.5">{displayType}</div>
                       <div className="text-2xl font-bold text-gray-900">
                         ₱{current ?? '—'}
                       </div>
@@ -860,16 +873,23 @@ export default function App() {
                             </h4>
                             <p className="text-xs text-gray-400 mt-1 line-clamp-2 leading-relaxed">{region.notes}</p>
                           </div>
-                          <div className="px-4 pb-4 border-t border-gray-50 pt-3 grid grid-cols-2 gap-2">
-                            <div>
-                              <div className="text-[10px] font-medium text-gray-400 mb-0.5">Non-Agri</div>
+                          {isUnifiedSectorRegion(region) ? (
+                            <div className="px-4 pb-4 border-t border-gray-50 pt-3">
+                              <div className="text-[10px] font-medium text-gray-400 mb-0.5">All Sectors</div>
                               <div className="text-lg font-bold text-blue-700">₱{na.current ?? '—'}</div>
                             </div>
-                            <div>
-                              <div className="text-[10px] font-medium text-gray-400 mb-0.5">Agriculture</div>
-                              <div className="text-lg font-bold text-gray-700">₱{ag.current ?? '—'}</div>
+                          ) : (
+                            <div className="px-4 pb-4 border-t border-gray-50 pt-3 grid grid-cols-2 gap-2">
+                              <div>
+                                <div className="text-[10px] font-medium text-gray-400 mb-0.5">Non-Agri</div>
+                                <div className="text-lg font-bold text-blue-700">₱{na.current ?? '—'}</div>
+                              </div>
+                              <div>
+                                <div className="text-[10px] font-medium text-gray-400 mb-0.5">Agriculture</div>
+                                <div className="text-lg font-bold text-gray-700">₱{ag.current ?? '—'}</div>
+                              </div>
                             </div>
-                          </div>
+                          )}
                         </div>
                       );
                     })}
@@ -895,13 +915,16 @@ export default function App() {
                           {filteredRegions.map(region => {
                             const na = getSectorRate(region, 'Non-Agriculture');
                             const ag = getSectorRate(region, 'Agriculture');
+                            const unified = isUnifiedSectorRegion(region);
                             return (
                               <tr key={region.id} onClick={() => setSelectedRegion(region)} className="hover:bg-gray-50 cursor-pointer transition">
                                 <td className="py-3 px-4 font-medium text-gray-900 max-w-xs">{region.name}</td>
                                 <td className="py-3 px-3 font-mono text-xs text-gray-500">{region.wageOrder}</td>
                                 <td className="py-3 px-3 text-xs text-gray-400">{region.dateEffective || '—'}</td>
                                 <td className="py-3 px-3 text-right font-semibold text-blue-700">₱{na.current ?? '—'}</td>
-                                <td className="py-3 px-3 text-right font-semibold text-gray-700">₱{ag.current ?? '—'}</td>
+                                <td className="py-3 px-3 text-right font-semibold text-gray-700">
+                                  {unified ? <span className="text-xs font-normal text-gray-400">All Sectors</span> : `₱${ag.current ?? '—'}`}
+                                </td>
                                 <td className="py-3 px-4 text-right">
                                   <span className="text-xs text-gray-400 hover:text-blue-600 transition">Details →</span>
                                 </td>

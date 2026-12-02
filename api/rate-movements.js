@@ -121,25 +121,30 @@ module.exports = async (req, res) => {
 
       const unique = [];
       for (const s of list) {
-        const amt = parseFloat(s.max_tranche || s.single_amount) || 0;
+        const rateTranches = tranchesByRate[s.rate_id] || [];
+        const startAmt = rateTranches.length > 0
+          ? (parseFloat(rateTranches[0].amount) || 0)
+          : (parseFloat(s.max_tranche || s.single_amount) || 0);
+        const endAmt = parseFloat(s.max_tranche || s.single_amount) || 0;
         const dt = s.date_effective ? new Date(s.date_effective).toISOString().split('T')[0] : '';
-        if (!unique.some(u => u.amt === amt && u.dt === dt)) {
-          unique.push({ ...s, amt, dt });
+        if (!unique.some(u => u.startAmt === startAmt && u.endAmt === endAmt && u.dt === dt)) {
+          unique.push({ ...s, startAmt, endAmt, dt });
         }
       }
 
       if (unique.length >= 2) {
         const curr = unique[0];
         const prev = unique[1];
-        if (curr.amt > 0 && prev.amt > 0 && curr.amt !== prev.amt) {
-          const change = parseFloat((curr.amt - prev.amt).toFixed(2));
-          const changePercent = parseFloat(((change / prev.amt) * 100).toFixed(1));
+        if (curr.startAmt > 0 && prev.endAmt > 0 && curr.startAmt !== prev.endAmt) {
+          const change = parseFloat((curr.startAmt - prev.endAmt).toFixed(2));
+          const changePercent = parseFloat(((change / prev.endAmt) * 100).toFixed(1));
+          const isFuture = curr.dt && new Date(curr.dt) > now;
           if (change > 0) {
             totalIncreases++;
             sumIncreasePercent += changePercent;
             regionsChangedSet.add(regionId);
           }
-          if (curr.dt && new Date(curr.dt) <= now && new Date(curr.dt) > maxEffectiveDate) {
+          if (curr.dt && !isFuture && new Date(curr.dt) > maxEffectiveDate) {
             maxEffectiveDate = new Date(curr.dt);
           }
           regionsWithMovement.add(regionId);
@@ -148,15 +153,15 @@ module.exports = async (req, res) => {
             regionName: curr.region_name,
             sector: 'Non-Agriculture',
             coverage: curr.single_coverage || '',
-            previousAmount: prev.amt,
+            previousAmount: prev.endAmt,
             previousWageOrder: cleanOrder(prev.wage_order),
             previousEffectiveDate: prev.dt,
-            currentAmount: curr.amt,
+            currentAmount: curr.startAmt,
             currentWageOrder: cleanOrder(curr.wage_order),
             currentEffectiveDate: curr.dt,
             change,
             changePercent,
-            status: change > 0 ? 'Increased' : 'Decreased'
+            status: isFuture ? 'Upcoming Order' : (change > 0 ? 'Increased' : 'Decreased')
           });
           continue;
         }
@@ -176,7 +181,7 @@ module.exports = async (req, res) => {
           previousAmount: null,
           previousWageOrder: '—',
           previousEffectiveDate: '',
-          currentAmount: curr.amt,
+          currentAmount: curr.endAmt,
           currentWageOrder: cleanOrder(curr.wage_order),
           currentEffectiveDate: curr.dt,
           change: null,
