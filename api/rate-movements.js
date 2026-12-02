@@ -1,4 +1,5 @@
 const { getPool } = require('./_db');
+const { getTodayPhtIso, toIsoDate, cleanWageOrder } = require('./_tranches');
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -48,9 +49,8 @@ module.exports = async (req, res) => {
     let totalIncreases = 0;
     let sumIncreasePercent = 0;
     const regionsChangedSet = new Set();
-    let maxEffectiveDate = new Date('2020-01-01');
-    const now = new Date();
-    const cleanOrder = (wo) => (wo || '—').replace(/\s+[a-z]\/$/i, '').trim();
+    let maxEffectiveIso = '2020-01-01';
+    const todayPht = getTodayPhtIso();
 
     // Index tranches by rate_id
     const tranchesByRate = {};
@@ -83,16 +83,17 @@ module.exports = async (req, res) => {
 
         const change = parseFloat((currAmt - prevAmt).toFixed(2));
         const changePercent = parseFloat(((change / prevAmt) * 100).toFixed(1));
-        const currDt = curr.effective_date ? new Date(curr.effective_date).toISOString().split('T')[0] : '';
-        const prevDt = prev.effective_date ? new Date(prev.effective_date).toISOString().split('T')[0] : '';
+        const currDt = toIsoDate(curr.effective_date);
+        const prevDt = toIsoDate(prev.effective_date);
+        const isFuture = Boolean(currDt && currDt > todayPht);
 
         if (change > 0) {
           totalIncreases++;
           sumIncreasePercent += changePercent;
           regionsChangedSet.add(curr.region_id);
         }
-        if (currDt && new Date(currDt) <= now && new Date(currDt) > maxEffectiveDate) {
-          maxEffectiveDate = new Date(currDt);
+        if (currDt && !isFuture && currDt > maxEffectiveIso) {
+          maxEffectiveIso = currDt;
         }
 
         regionsWithMovement.add(curr.region_id);
@@ -102,14 +103,14 @@ module.exports = async (req, res) => {
           sector: 'Non-Agriculture',
           coverage: curr.coverage || '',
           previousAmount: prevAmt,
-          previousWageOrder: `${cleanOrder(curr.wage_order)} (T${prev.tranche_order})`,
+          previousWageOrder: `${cleanWageOrder(curr.wage_order, '—')} (T${prev.tranche_order})`,
           previousEffectiveDate: prevDt,
           currentAmount: currAmt,
-          currentWageOrder: `${cleanOrder(curr.wage_order)} (T${curr.tranche_order})`,
+          currentWageOrder: `${cleanWageOrder(curr.wage_order, '—')} (T${curr.tranche_order})`,
           currentEffectiveDate: currDt,
           change,
           changePercent,
-          status: new Date(currDt) > now ? 'Upcoming Tranche' : 'Increased'
+          status: isFuture ? 'Upcoming Tranche' : 'Increased'
         });
       }
     }
@@ -126,11 +127,12 @@ module.exports = async (req, res) => {
           ? (parseFloat(rateTranches[0].amount) || 0)
           : (parseFloat(s.max_tranche || s.single_amount) || 0);
         const endAmt = parseFloat(s.max_tranche || s.single_amount) || 0;
-        const dt = s.date_effective ? new Date(s.date_effective).toISOString().split('T')[0] : '';
+        const dt = toIsoDate(s.date_effective);
         if (!unique.some(u => u.startAmt === startAmt && u.endAmt === endAmt && u.dt === dt)) {
           unique.push({ ...s, startAmt, endAmt, dt });
         }
       }
+      if (!unique.length) continue;
 
       if (unique.length >= 2) {
         const curr = unique[0];
@@ -138,14 +140,14 @@ module.exports = async (req, res) => {
         if (curr.startAmt > 0 && prev.endAmt > 0 && curr.startAmt !== prev.endAmt) {
           const change = parseFloat((curr.startAmt - prev.endAmt).toFixed(2));
           const changePercent = parseFloat(((change / prev.endAmt) * 100).toFixed(1));
-          const isFuture = curr.dt && new Date(curr.dt) > now;
+          const isFuture = Boolean(curr.dt && curr.dt > todayPht);
           if (change > 0) {
             totalIncreases++;
             sumIncreasePercent += changePercent;
             regionsChangedSet.add(regionId);
           }
-          if (curr.dt && !isFuture && new Date(curr.dt) > maxEffectiveDate) {
-            maxEffectiveDate = new Date(curr.dt);
+          if (curr.dt && !isFuture && curr.dt > maxEffectiveIso) {
+            maxEffectiveIso = curr.dt;
           }
           regionsWithMovement.add(regionId);
           movements.push({
@@ -154,10 +156,10 @@ module.exports = async (req, res) => {
             sector: 'Non-Agriculture',
             coverage: curr.single_coverage || '',
             previousAmount: prev.endAmt,
-            previousWageOrder: cleanOrder(prev.wage_order),
+            previousWageOrder: cleanWageOrder(prev.wage_order, '—'),
             previousEffectiveDate: prev.dt,
             currentAmount: curr.startAmt,
-            currentWageOrder: cleanOrder(curr.wage_order),
+            currentWageOrder: cleanWageOrder(curr.wage_order, '—'),
             currentEffectiveDate: curr.dt,
             change,
             changePercent,
@@ -167,11 +169,11 @@ module.exports = async (req, res) => {
         }
       }
 
-      // Include regions that don't have a prior schedule/tranche yet so all 23 regions are visible
+      // Include regions that don't have a prior schedule/tranche yet so all regions are visible
       if (!regionsWithMovement.has(regionId)) {
         const curr = unique[0];
-        if (curr.dt && new Date(curr.dt) <= now && new Date(curr.dt) > maxEffectiveDate) {
-          maxEffectiveDate = new Date(curr.dt);
+        if (curr.dt && curr.dt <= todayPht && curr.dt > maxEffectiveIso) {
+          maxEffectiveIso = curr.dt;
         }
         movements.push({
           regionId,
@@ -182,7 +184,7 @@ module.exports = async (req, res) => {
           previousWageOrder: '—',
           previousEffectiveDate: '',
           currentAmount: curr.endAmt,
-          currentWageOrder: cleanOrder(curr.wage_order),
+          currentWageOrder: cleanWageOrder(curr.wage_order, '—'),
           currentEffectiveDate: curr.dt,
           change: null,
           changePercent: null,
@@ -196,13 +198,15 @@ module.exports = async (req, res) => {
       const aHasChange = a.change !== null ? 1 : 0;
       const bHasChange = b.change !== null ? 1 : 0;
       if (aHasChange !== bHasChange) return bHasChange - aHasChange;
-      return new Date(b.currentEffectiveDate || 0).getTime() - new Date(a.currentEffectiveDate || 0).getTime();
+      return (b.currentEffectiveDate || '').localeCompare(a.currentEffectiveDate || '');
     });
 
     const avgIncrease = totalIncreases > 0
       ? parseFloat((sumIncreasePercent / totalIncreases).toFixed(1))
       : 0;
-    const daysSinceLast = Math.floor((now - maxEffectiveDate) / (1000 * 60 * 60 * 24));
+    const daysSinceLast = Math.floor(
+      (new Date(todayPht).getTime() - new Date(maxEffectiveIso).getTime()) / (1000 * 60 * 60 * 24)
+    );
 
     res.json({
       summary: {
@@ -214,6 +218,7 @@ module.exports = async (req, res) => {
       movements
     });
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch rate movements', details: err.message });
+    console.error('GET /api/rate-movements error:', err);
+    res.status(500).json({ error: 'Failed to fetch rate movements' });
   }
 };

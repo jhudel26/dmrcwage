@@ -10,11 +10,16 @@ module.exports = async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const { username, password } = req.body;
+  const { username, password } = req.body || {};
   if (!username || !password) return res.status(400).json({ success: false, message: 'Username and password required' });
 
+  const JWT_SECRET = process.env.JWT_SECRET;
+  if (!JWT_SECRET) {
+    console.error('POST /api/auth/login error: JWT_SECRET is not configured');
+    return res.status(500).json({ success: false, message: 'Server configuration error' });
+  }
+
   const pool = getPool();
-  const JWT_SECRET = process.env.JWT_SECRET || 'dmrc-wage-secret-key-2026';
 
   try {
     const [users] = await pool.query('SELECT * FROM admin_users WHERE username = ?', [username]);
@@ -27,6 +32,7 @@ module.exports = async (req, res) => {
     const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ success: true, token, user: { username: user.username, role: user.role } });
   } catch (err) {
+    console.error('POST /api/auth/login error:', err);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };

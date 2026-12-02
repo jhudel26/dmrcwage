@@ -1,4 +1,5 @@
 const { getPool } = require('./_db');
+const { toIsoDate, cleanWageOrder } = require('./_tranches');
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -22,13 +23,14 @@ module.exports = async (req, res) => {
       has_changes: events.length > 0,
       recent_changes: latestSchedules.map(s => ({
         region_name: s.region_name,
-        wage_order: (s.wage_order || '').replace(/\s+[a-z]\/$/i, '').trim(),
-        effective_date: s.date_effective ? new Date(s.date_effective).toISOString().split('T')[0] : '',
+        wage_order: cleanWageOrder(s.wage_order, ''),
+        effective_date: toIsoDate(s.date_effective),
         amount: parseFloat(s.max_tranche || s.single_amount) || null,
         coverage: s.single_coverage
       }))
     });
   } catch (err) {
+    console.error('GET /api/check-updates error:', err);
     res.status(500).json({ error: 'Failed to check updates' });
   }
 };

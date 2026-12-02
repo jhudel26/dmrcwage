@@ -14,7 +14,7 @@ A modern full-stack web application replacing the legacy PHP DMRC Wage Monitorin
 2. **Automated NWPC - DOLE Synchronization**:
    - Queries the official WordPress REST API from `https://nwpc.dole.gov.ph/`
    - 2D Dense Matrix Table-to-Grid parser with Cheerio handling complex `rowspan` and `colspan` layouts across all 18 Regional Wage Boards
-   - Scheduled automatic checks every 6 hours + On-Demand sync button in the Admin portal
+   - On-demand sync via the Admin portal (`#/admin`), CLI (`npm run sync`), or authenticated webhook (`POST /api/sync` with `x-cron-secret` header)
    - Automatically detects, calculates, and publishes new regional wage orders and tranches without manual input
 
 3. **Complete DMRC Parity**:
@@ -29,8 +29,15 @@ A modern full-stack web application replacing the legacy PHP DMRC Wage Monitorin
 
 ## 🛠️ Quick Start
 
-### 1. Start the Application
-Run the production server:
+### 1. Configure Environment & Build Frontend
+Copy `.env.example` to `.env` and fill in your database, JWT, and cron secrets, then build the frontend:
+```bash
+npm --prefix frontend install
+npm --prefix frontend run build
+```
+
+### 2. Start the Application
+Run the local production server:
 ```bash
 npm start
 ```
@@ -39,16 +46,16 @@ Open your browser and navigate to:
 http://localhost:5000
 ```
 
-### 2. Manual NWPC Synchronization
+### 3. Manual NWPC Synchronization
 To run an instant sync with `https://nwpc.dole.gov.ph/`:
 ```bash
 npm run sync
 ```
 
-### 3. Development Mode
-To develop the frontend with hot-module replacement:
+### 4. Development Mode
+To develop the frontend with hot-module replacement (alongside `npm run dev` for the API):
 ```bash
-npm run dev:frontend
+npm --prefix frontend run dev
 ```
 
 ---
@@ -57,16 +64,15 @@ npm run dev:frontend
 
 ---
 
-## 🗄️ Database Configuration (Alwaysdata)
+## 🗄️ Database Configuration
 
-- **Host**: `mysql-erucare.alwaysdata.net`
-- **Database**: `erucare_dmrcwagerate`
-- **User**: `erucare`
+Configure `DB_HOST`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` in `.env` (see `.env.example`).
+
 - **Tables**:
-  - `regions`: 23 Philippine regional and sub-regional zones
+  - `regions`: 24 Philippine regional and sub-regional zones
   - `wage_schedules`: Wage orders and effectivity date versioning
   - `wage_rates`: Non-Agriculture and Agriculture sector rates
   - `wage_tranches`: Multi-tranche schedules with effectivity dates
   - `nwpc_sync_state`: Sync tracking, hashes, and WordPress timestamps
-  - `admin_users`: Argon2/bcrypt-secured credentials
+  - `admin_users`: bcrypt-secured credentials
   - `update_events`: Automated sync audit log

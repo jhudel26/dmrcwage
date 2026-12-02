@@ -6,5 +6,6 @@ migrate-db.js
 seed-regions.js
 seed-tranches.js
 test-db.js
+scratch
 .env
 node_modules

@@ -1,60 +1,5 @@
 const { getPool } = require('./_db');
-
-// All known regions with 2-tranche schedules and their data (verified against live NWPC)
-const TRANCHE_DATA = {
-  'ncr': [
-    { sector: 'Non-Agriculture', t1: { amount: 755, date: '2026-09-26' }, t2: { amount: 780, date: '2027-01-20' } },
-    { sector: 'Agriculture',     t1: { amount: 718, date: '2026-09-26' }, t2: { amount: 743, date: '2027-01-20' } }
-  ],
-  'region3': [
-    { sector: 'Non-Agriculture', t1: { amount: 570, date: '2025-10-30' }, t2: { amount: 600, date: '2026-04-16' } },
-    { sector: 'Agriculture',     t1: { amount: 540, date: '2025-10-30' }, t2: { amount: 570, date: '2026-04-16' } }
-  ],
-  'region3-aurora': [
-    { sector: 'Non-Agriculture', t1: { amount: 530, date: '2025-10-30' }, t2: { amount: 560, date: '2026-04-16' } },
-    { sector: 'Agriculture',     t1: { amount: 515, date: '2025-10-30' }, t2: { amount: 545, date: '2026-04-16' } }
-  ],
-  'region5': [
-    { sector: 'Non-Agriculture', t1: { amount: 455, date: '2026-04-08' }, t2: { amount: 480, date: '2026-12-01' } },
-    { sector: 'Agriculture',     t1: { amount: 455, date: '2026-04-08' }, t2: { amount: 480, date: '2026-12-01' } }
-  ],
-  'region8': [
-    { sector: 'Non-Agriculture', t1: { amount: 452, date: '2025-12-08' }, t2: { amount: 470, date: '2026-06-01' } },
-    { sector: 'Agriculture',     t1: { amount: 422, date: '2025-12-08' }, t2: { amount: 440, date: '2026-06-01' } }
-  ],
-  'region9': [
-    { sector: 'Non-Agriculture', t1: { amount: 439, date: '2026-01-01' }, t2: { amount: 464, date: '2026-06-01' } },
-    { sector: 'Agriculture',     t1: { amount: 426, date: '2026-01-01' }, t2: { amount: 451, date: '2026-06-01' } }
-  ],
-  'region10': [
-    { sector: 'Non-Agriculture', t1: { amount: 486, date: '2026-01-16' }, t2: { amount: 500, date: '2026-05-01' } },
-    { sector: 'Agriculture',     t1: { amount: 486, date: '2026-01-16' }, t2: { amount: 500, date: '2026-05-01' } }
-  ],
-  'region11': [
-    { sector: 'Non-Agriculture', t1: { amount: 525, date: '2026-03-13' }, t2: { amount: 540, date: '2026-09-01' } },
-    { sector: 'Agriculture',     t1: { amount: 515, date: '2026-03-13' }, t2: { amount: 525, date: '2026-09-01' } }
-  ],
-  'region12': [
-    { sector: 'Non-Agriculture', t1: { amount: 476, date: '2026-11-22' }, t2: { amount: 501, date: '2027-01-01' } },
-    { sector: 'Agriculture',     t1: { amount: 459, date: '2026-11-22' }, t2: { amount: 484, date: '2027-01-01' } }
-  ],
-  'region13': [
-    { sector: 'Non-Agriculture', t1: { amount: 455, date: '2026-01-03' }, t2: { amount: 475, date: '2026-05-01' } },
-    { sector: 'Agriculture',     t1: { amount: 455, date: '2026-01-03' }, t2: { amount: 475, date: '2026-05-01' } }
-  ],
-  'barmm-a': [
-    { sector: 'Non-Agriculture', t1: { amount: 436, date: '2026-08-06' }, t2: { amount: 461, date: '2026-12-01' } },
-    { sector: 'Agriculture',     t1: { amount: 411, date: '2026-08-06' }, t2: { amount: 436, date: '2026-12-01' } }
-  ],
-  'barmm-b': [
-    { sector: 'Non-Agriculture', t1: { amount: 411, date: '2026-08-06' }, t2: { amount: 436, date: '2026-12-01' } },
-    { sector: 'Agriculture',     t1: { amount: 401, date: '2026-08-06' }, t2: { amount: 426, date: '2026-12-01' } }
-  ],
-  'barmm-c': [
-    { sector: 'Non-Agriculture', t1: { amount: 411, date: '2026-08-06' }, t2: { amount: 436, date: '2026-12-01' } },
-    { sector: 'Agriculture',     t1: { amount: 401, date: '2026-08-06' }, t2: { amount: 426, date: '2026-12-01' } }
-  ]
-};
+const { TRANCHE_DATA, getTodayPhtIso, toIsoDate, cleanWageOrder } = require('./_tranches');
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -88,95 +33,103 @@ module.exports = async (req, res) => {
       'SELECT last_updated FROM update_events ORDER BY id DESC LIMIT 1'
     );
 
+    const todayPht = getTodayPhtIso();
+
     // Build tranche lookup by rate_id
     const tranchesByRateId = {};
     for (const t of tranches) {
       if (!tranchesByRateId[t.rate_id]) tranchesByRateId[t.rate_id] = [];
-      const tDate = new Date(t.effective_date);
+      const effectiveDate = toIsoDate(t.effective_date);
       tranchesByRateId[t.rate_id].push({
         order: t.tranche_order,
         amount: parseFloat(t.amount),
-        effectiveDate: tDate.toISOString().split('T')[0],
+        effectiveDate,
         coverage: t.coverage || '',
-        status: tDate <= new Date() ? 'current' : 'upcoming'
+        status: effectiveDate && effectiveDate <= todayPht ? 'current' : 'upcoming'
       });
     }
 
-    // Build region map
-    const cleanOrder = (wo) => (wo || 'N/A').replace(/\s+[a-z]\/$/i, '').trim();
+    // Build region map and schedule lookup map
     const regionMap = new Map();
+    const scheduleById = new Map();
+
     for (const row of regions) {
-      const cleanedWo = cleanOrder(row.wage_order);
+      const cleanedWo = cleanWageOrder(row.wage_order);
       if (!regionMap.has(row.id)) {
         regionMap.set(row.id, {
-          id: row.id, name: row.name, notes: row.notes || '',
+          id: row.id,
+          name: row.name,
+          notes: row.notes || '',
           wageOrder: cleanedWo,
-          dateEffective: row.date_effective ? row.date_effective.toISOString().split('T')[0] : '',
-          pdfUrl: row.pdf_url || null, rates: [], wageSchedules: []
+          dateEffective: toIsoDate(row.date_effective),
+          pdfUrl: row.pdf_url || null,
+          rates: [],
+          wageSchedules: []
         });
       }
       const reg = regionMap.get(row.id);
-      if (row.wage_order && !reg.wageSchedules.some(s => s.wageOrder === cleanedWo)) {
-        reg.wageSchedules.push({
-          id: row.schedule_id, wageOrder: cleanedWo,
-          dateEffective: row.date_effective ? row.date_effective.toISOString().split('T')[0] : '',
-          pdfUrl: row.pdf_url || null, rates: []
-        });
+      if (row.schedule_id && row.wage_order && !scheduleById.has(row.schedule_id)) {
+        const sched = {
+          id: row.schedule_id,
+          regionId: row.id,
+          wageOrder: cleanedWo,
+          dateEffective: toIsoDate(row.date_effective),
+          pdfUrl: row.pdf_url || null,
+          rates: []
+        };
+        reg.wageSchedules.push(sched);
+        scheduleById.set(row.schedule_id, sched);
       }
     }
 
-    // Attach rates with tranches to schedules
+    // Attach rates with tranches to schedules in O(rates)
     for (const rate of rates) {
-      for (const reg of regionMap.values()) {
-        const schedule = reg.wageSchedules.find(s => s.id === rate.schedule_id);
-        if (!schedule) continue;
+      const schedule = scheduleById.get(rate.schedule_id);
+      if (!schedule) continue;
 
-        const dbTranches = tranchesByRateId[rate.rate_id] || [];
+      const dbTranches = tranchesByRateId[rate.rate_id] || [];
+      const regionTranches = TRANCHE_DATA[schedule.regionId];
+      const trancheDef = regionTranches
+        ? regionTranches.find(td => td.sector === rate.sector)
+        : null;
 
-        // Check TRANCHE_DATA override for this region
-        const regionTranches = TRANCHE_DATA[reg.id];
-        const trancheDef = regionTranches
-          ? regionTranches.find(td => td.sector === rate.sector)
-          : null;
-
-        let builtTranches = dbTranches;
-
-        // If DB has no tranches but we have TRANCHE_DATA, use that
-        if (dbTranches.length === 0 && trancheDef) {
-          const now = new Date();
-          builtTranches = [
-            {
-              order: 1, amount: trancheDef.t1.amount,
-              effectiveDate: trancheDef.t1.date, coverage: rate.single_coverage || '',
-              status: new Date(trancheDef.t1.date) <= now ? 'current' : 'upcoming'
-            },
-            {
-              order: 2, amount: trancheDef.t2.amount,
-              effectiveDate: trancheDef.t2.date, coverage: rate.single_coverage || '',
-              status: new Date(trancheDef.t2.date) <= now ? 'current' : 'upcoming'
-            }
-          ];
-        }
-
-        schedule.rates.push({
-          type: rate.sector,
-          amount: rate.single_amount ? parseFloat(rate.single_amount) : null,
-          coverage: rate.single_coverage || '',
-          tranches: builtTranches
-        });
+      let builtTranches = dbTranches;
+      if (dbTranches.length === 0 && trancheDef) {
+        builtTranches = [
+          {
+            order: 1,
+            amount: trancheDef.t1.amount,
+            effectiveDate: trancheDef.t1.date,
+            coverage: rate.single_coverage || trancheDef.t1.coverage || '',
+            status: trancheDef.t1.date <= todayPht ? 'current' : 'upcoming'
+          },
+          {
+            order: 2,
+            amount: trancheDef.t2.amount,
+            effectiveDate: trancheDef.t2.date,
+            coverage: rate.single_coverage || trancheDef.t2.coverage || '',
+            status: trancheDef.t2.date <= todayPht ? 'current' : 'upcoming'
+          }
+        ];
       }
+
+      schedule.rates.push({
+        type: rate.sector,
+        amount: rate.single_amount ? parseFloat(rate.single_amount) : null,
+        coverage: rate.single_coverage || '',
+        tranches: builtTranches
+      });
     }
 
-    const todayIso = new Date().toISOString().split('T')[0];
     const regionList = Array.from(regionMap.values()).map(r => {
       if (r.wageSchedules.length > 0) {
         const active =
-          r.wageSchedules.find(s => (!s.dateEffective || s.dateEffective <= todayIso) && s.rates.length > 0) ||
+          r.wageSchedules.find(s => (!s.dateEffective || s.dateEffective <= todayPht) && s.rates.length > 0) ||
           r.wageSchedules.find(s => s.rates.length > 0) ||
           r.wageSchedules[0];
 
         const futureSchedules = r.wageSchedules
-          .filter(s => s.dateEffective && s.dateEffective > todayIso && s.rates.length > 0 && s.id !== active.id)
+          .filter(s => s.dateEffective && s.dateEffective > todayPht && s.rates.length > 0 && s.id !== active.id)
           .sort((a, b) => a.dateEffective.localeCompare(b.dateEffective));
 
         r.rates = active.rates.map(rt => {
@@ -209,12 +162,15 @@ module.exports = async (req, res) => {
         r.dateEffective = active.dateEffective;
         r.pdfUrl = active.pdfUrl;
       }
+
+      // Strip internal helper field before serializing
+      r.wageSchedules = r.wageSchedules.map(({ regionId: _rid, ...rest }) => rest);
       return r;
     });
 
     // Compute metrics using current tranche amounts
     let highestWage = 0, totalWageSum = 0, nonAgriCount = 0, updatedThisYear = 0;
-    const currentYear = new Date().getFullYear();
+    const currentYear = todayPht.slice(0, 4);
     for (const r of regionList) {
       const na = r.rates.find(rt => rt.type === 'Non-Agriculture');
       let wage = 0;
@@ -226,13 +182,14 @@ module.exports = async (req, res) => {
       }
       if (wage > highestWage) highestWage = wage;
       if (wage > 0) { totalWageSum += wage; nonAgriCount++; }
-      if (r.dateEffective && r.dateEffective.startsWith(String(currentYear))) updatedThisYear++;
+      if (r.dateEffective && r.dateEffective.startsWith(currentYear)) updatedThisYear++;
     }
 
     res.json({
       lastUpdated: lastUpdateEvent.length > 0 ? lastUpdateEvent[0].last_updated : new Date(),
       metrics: {
-        totalRegions: regionList.length, highestWage,
+        totalRegions: regionList.length,
+        highestWage,
         averageWage: nonAgriCount > 0 ? Math.round(totalWageSum / nonAgriCount) : 0,
         updatedThisYear
       },
@@ -240,6 +197,6 @@ module.exports = async (req, res) => {
     });
   } catch (err) {
     console.error('GET /api/wages error:', err);
-    res.status(500).json({ error: 'Failed to fetch wage data', details: err.message });
+    res.status(500).json({ error: 'Failed to fetch wage data' });
   }
 };

@@ -72,3 +72,32 @@ export interface RateMovementsResponse {
   summary: MovementSummary;
   movements: RateMovement[];
 }
+
+export interface RecentUpdateItem {
+  region_name: string;
+  wage_order: string;
+  effective_date: string;
+  amount: number | null;
+  coverage: string;
+}
+
+export interface CheckUpdatesResponse {
+  success: boolean;
+  last_updated: string;
+  has_changes: boolean;
+  recent_changes: RecentUpdateItem[];
+}
+
+export interface AdminLoginResponse {
+  success: boolean;
+  token?: string;
+  user?: { username: string; role: string };
+  message?: string;
+}
+
+export interface SyncResponse {
+  success: boolean;
+  synced?: number;
+  skipped?: number;
+  error?: string;
+}

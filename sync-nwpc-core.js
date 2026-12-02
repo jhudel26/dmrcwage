@@ -84,10 +84,10 @@ function extractTrancheDates(grid, defaultEffDate) {
 
 /**
  * Given a row in a wage table, extract current rate & any tranche rates.
- * Numbers >= 300 and <= 1500 represent daily minimum wage rates (increases are < 200).
+ * Numbers >= 250 and <= 1800 represent daily minimum wage rates (excludes increases < 200 and years >= 2000).
  */
 function extractRowRates(row, trancheDates, defaultEffDate) {
-  const dailyAmounts = row.map(parsePeso).filter(v => v !== null && v >= 300 && v <= 1500);
+  const dailyAmounts = row.map(parsePeso).filter(v => v !== null && v >= 250 && v <= 1800);
   if (!dailyAmounts.length) return null;
 
   // If table has tranche columns (typically: [prevMW, tranche1MW, tranche2MW, ...])
@@ -428,9 +428,10 @@ async function runSync(pool, { force = false } = {}) {
         [reg.id, wo, effDate, pdfUrl]
       );
       const [sched] = await pool.query(
-        'SELECT id FROM wage_schedules WHERE region_id = ? AND wage_order = ?',
-        [reg.id, wo]
+        'SELECT id FROM wage_schedules WHERE region_id = ? AND wage_order = ? AND date_effective = ?',
+        [reg.id, wo, effDate]
       );
+      if (!sched.length) continue;
       const sid = sched[0].id;
 
       await upsertSectorRate(

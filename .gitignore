@@ -18,3 +18,4 @@ frontend/node_modules/
 test-db.js
 migrate-db.js
 seed-regions.js
+scratch/
