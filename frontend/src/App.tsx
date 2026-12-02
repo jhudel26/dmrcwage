@@ -61,7 +61,7 @@ function getEffectiveRate(rate?: SectorRate): { current: number | null; nextTran
 
 // Regions whose NWPC Wage Order applies a single unified rate across all sectors (no separate Non-Agri / Agri split)
 const UNIFIED_SECTOR_REGIONS = new Set([
-  'car', 'region2', 'region4b', 'region5', 'region7-A', 'region7-B', 'region10', 'region13'
+  'car', 'region2', 'region2-municipalities', 'region4b', 'region5', 'region7-A', 'region7-B', 'region10', 'region13'
 ]);
 
 function isUnifiedSectorRegion(region: Region): boolean {
@@ -258,6 +258,8 @@ export default function App() {
       if (name.includes('2nd to 5th')) return 'IV-A 2nd–5th';
       if (name.includes('Aurora')) return 'III-Aurora';
       if (name.includes('Central Luzon') || (name.includes('Region III') && !name.includes('Aurora'))) return 'III-CenLuz';
+      if (name.includes('Region II') && name.includes('Cities')) return 'II-Cities';
+      if (name.includes('Region II') && name.includes('Municipalities')) return 'II-Mun.';
       if (name.includes('Class A')) return 'VII-ClassA';
       if (name.includes('Class B')) return 'VII-ClassB';
       if (name.includes('Davao') || (name.includes('Region XI'))) return 'XI-Davao';

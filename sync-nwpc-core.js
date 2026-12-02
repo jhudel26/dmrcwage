@@ -195,6 +195,12 @@ function parseWageTables($, defaultEffDate) {
           if (/Non-Agriculture/i.test(rowStr) && !subMatches[bId].nonAgri) subMatches[bId].nonAgri = parsed;
           if (/Agriculture/i.test(rowStr) && !/Non-Agriculture/i.test(rowStr) && !subMatches[bId].agri) subMatches[bId].agri = parsed;
         }
+      } else if (/Area\/Sector/i.test(flat) && !/Non-Agricultur/i.test(flat)) {
+        if (/Cities\s*\(/i.test(rowStr)) {
+          subMatches['region2'] = { nonAgri: parsed, agri: parsed };
+        } else if (/All other Municipalities/i.test(rowStr)) {
+          subMatches['region2-municipalities'] = { nonAgri: parsed, agri: parsed };
+        }
       }
 
       const rowWithoutNonAgri = rowStr.replace(/Non-Agricultur(?:e|al)/gi, '');
@@ -239,6 +245,7 @@ const FALLBACKS = {
   'car':                   { nonAgri: 505, agri: 505, date: '2025-12-30', wo: 'CAR-24' },
   'region1':               { nonAgri: 545, agri: 515, date: '2026-12-14', wo: 'I (ILOCOS REGION)-25' },
   'region2':               { nonAgri: 540, agri: 540, date: '2026-12-16', wo: 'RTWPB II (CAGAYAN VALLEY)-25' },
+  'region2-municipalities':{ nonAgri: 530, agri: 530, date: '2026-12-16', wo: 'RTWPB II (CAGAYAN VALLEY)-25' },
   'region3':               { nonAgri: 600, agri: 570, date: '2025-10-30', wo: 'RBIII-26' },
   'region3-aurora':        { nonAgri: 560, agri: 545, date: '2025-10-30', wo: 'RBIII-26' },
   'region4a':              { nonAgri: 645, agri: 550, date: '2026-10-26', wo: 'IVA-23' },
@@ -372,6 +379,37 @@ async function runSync(pool, { force = false } = {}) {
 
     const defaultEffDate = dateEffective || (FALLBACKS[dbRegions[0].id] && FALLBACKS[dbRegions[0].id].date) || '2026-01-01';
     const { generalNonAgri, generalAgri, subMatches } = parseWageTables($, defaultEffDate);
+
+    // Ensure Region II's Municipalities sub-area exists if NWPC splits Cities vs Municipalities
+    if (slug === 'region-ii' && subMatches['region2-municipalities'] && !dbRegions.some(r => r.id === 'region2-municipalities')) {
+      await pool.query(
+        `UPDATE regions SET name = ? WHERE id = 'region2'`,
+        ['Region II (Cagayan Valley — Cities)']
+      );
+      await pool.query(
+        `INSERT IGNORE INTO regions (id, name, nwpc_slug, notes, sort_order) VALUES (?, ?, ?, ?, ?)`,
+        [
+          'region2-municipalities',
+          'Region II (Cagayan Valley — Other Municipalities)',
+          'region-ii',
+          'All other Municipalities of Batanes, Cagayan, Isabela, Nueva Vizcaya, and Quirino',
+          4
+        ]
+      );
+      // Seed baseline RTWPB 2-24 (₱500) so current rate & movement history are accurate before 2026-12-16
+      await pool.query(
+        `INSERT IGNORE INTO wage_schedules (region_id, wage_order, date_effective, source) VALUES ('region2-municipalities', 'RTWPB 2-24', '2025-11-05', 'seed')`
+      );
+      const [baseSched] = await pool.query(
+        `SELECT id FROM wage_schedules WHERE region_id = 'region2-municipalities' AND wage_order = 'RTWPB 2-24'`
+      );
+      if (baseSched.length > 0) {
+        await upsertSectorRate(pool, baseSched[0].id, 'Non-Agriculture', 'Non-agriculture / Industrial / Commercial', null, 500);
+        await upsertSectorRate(pool, baseSched[0].id, 'Agriculture', 'Agriculture (Plantation & Non-Plantation)', null, 500);
+      }
+      [dbRegions] = await pool.query('SELECT * FROM regions WHERE nwpc_slug = ?', [slug]);
+    }
+
     const isMultiRegionPage = dbRegions.length > 1;
 
     for (const reg of dbRegions) {
