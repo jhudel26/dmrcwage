@@ -383,8 +383,8 @@ async function runSync(pool, { force = false } = {}) {
     // Ensure Region II's Municipalities sub-area exists if NWPC splits Cities vs Municipalities
     if (slug === 'region-ii' && subMatches['region2-municipalities'] && !dbRegions.some(r => r.id === 'region2-municipalities')) {
       await pool.query(
-        `UPDATE regions SET name = ? WHERE id = 'region2'`,
-        ['Region II (Cagayan Valley — Cities)']
+        `UPDATE regions SET name = ?, notes = ? WHERE id = 'region2'`,
+        ['Region II (Cagayan Valley — Cities)', 'Cities of Tuguegarao, Cauayan, Ilagan, and Santiago']
       );
       await pool.query(
         `INSERT IGNORE INTO regions (id, name, nwpc_slug, notes, sort_order) VALUES (?, ?, ?, ?, ?)`,
